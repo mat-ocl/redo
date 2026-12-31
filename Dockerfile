@@ -66,6 +66,26 @@ RUN curl -fsSL "https://github.com/horsicq/DIE-engine/releases/download/${DIE_VE
 RUN git clone --depth 1 https://github.com/Yara-Rules/rules.git /opt/yara-rules \
     && rm -rf /opt/yara-rules/.git
 
+# Zword (Rust AI-native fast decompiler & reverse-engineering engine: zword + zword-mcp)
+ARG ZWORD_VER=0.2.7
+RUN ARCH="$(dpkg --print-architecture)" \
+    && case "${ARCH}" in \
+        amd64) ZWORD_TRIPLE="x86_64-unknown-linux-gnu" ;; \
+        arm64) ZWORD_TRIPLE="aarch64-unknown-linux-gnu" ;; \
+        *) echo "Unsupported architecture for zword: ${ARCH}" >&2; exit 1 ;; \
+    esac \
+    && ZWORD_ARCHIVE="zword-v${ZWORD_VER}-${ZWORD_TRIPLE}.tar.gz" \
+    && curl -fsSL "https://github.com/sai2fast/zword/releases/download/v${ZWORD_VER}/${ZWORD_ARCHIVE}" -o "/tmp/${ZWORD_ARCHIVE}" \
+    && curl -fsSL "https://github.com/sai2fast/zword/releases/download/v${ZWORD_VER}/SHA256SUMS" -o /tmp/zword.SHA256SUMS \
+    && (cd /tmp && grep "  ${ZWORD_ARCHIVE}\$" /tmp/zword.SHA256SUMS | sha256sum -c -) \
+    && mkdir -p /opt/zword/bin /tmp/zword-extract \
+    && tar -xzf "/tmp/${ZWORD_ARCHIVE}" -C /tmp/zword-extract \
+    && ZWORD_DIR="/tmp/zword-extract/zword-v${ZWORD_VER}-${ZWORD_TRIPLE}" \
+    && cp "${ZWORD_DIR}/zword" "${ZWORD_DIR}/zword-mcp" /opt/zword/bin/ \
+    && cp "${ZWORD_DIR}/LICENSE" "${ZWORD_DIR}/THIRD-PARTY-NOTICES.txt" /opt/zword/ \
+    && chmod +x /opt/zword/bin/zword /opt/zword/bin/zword-mcp \
+    && rm -rf "/tmp/${ZWORD_ARCHIVE}" /tmp/zword.SHA256SUMS /tmp/zword-extract
+
 
 # ==========================================
 # STAGE 2: Native C / C++ / Rust Builder
@@ -167,7 +187,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     DOTNET_NOLOGO=1 \
     DOTNET_ROLL_FORWARD=Major \
     LD_LIBRARY_PATH="/opt/radare2/lib" \
-    PATH="/opt/radare2/bin:/opt/re-venv/bin:/opt/dsp56300/bin:/opt/binhexconv/bin:/opt/jadx/bin:/opt/ghidra/support:/opt/apktool:/opt/capa:/opt/goresym:/opt/pycdc/bin:/opt/dotnet-tools:${PATH}"
+    PATH="/opt/radare2/bin:/opt/zword/bin:/opt/re-venv/bin:/opt/dsp56300/bin:/opt/binhexconv/bin:/opt/jadx/bin:/opt/ghidra/support:/opt/apktool:/opt/capa:/opt/goresym:/opt/pycdc/bin:/opt/dotnet-tools:${PATH}"
 
 # Install runtimes, unpackers, WASM tools, .NET SDK, LLVM/LLDB, DIE deps, and dynamic tracers
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -230,6 +250,7 @@ COPY --from=downloader /opt/goresym /opt/goresym
 COPY --from=downloader /opt/die/bin/diec /usr/bin/diec
 COPY --from=downloader /opt/die/lib /usr/lib/die
 COPY --from=downloader /opt/yara-rules /opt/yara-rules
+COPY --from=downloader /opt/zword /opt/zword
 COPY --from=cpp-builder /opt/radare2 /opt/radare2
 COPY --from=cpp-builder /opt/pycdc /opt/pycdc
 COPY --from=cpp-builder /opt/binhexconv /opt/binhexconv
@@ -248,11 +269,13 @@ RUN echo "/opt/radare2/lib" > /etc/ld.so.conf.d/radare2.conf \
     && ln -s /opt/binhexconv/bin/binhexconv /usr/local/bin/binhexconv \
     && ln -s /opt/binhexconv/bin/bin2hext /usr/local/bin/bin2hext \
     && ln -s /opt/dotnet-tools/ilspycmd /usr/local/bin/ilspycmd \
+    && ln -s /opt/zword/bin/zword /usr/local/bin/zword \
+    && ln -s /opt/zword/bin/zword-mcp /usr/local/bin/zword-mcp \
     && ln -s /opt/dsp56300/bin/dsp56300-disasm /usr/local/bin/dsp56300-disasm \
     && if [ -f /opt/dsp56300/bin/dsp56300-asm ]; then ln -s /opt/dsp56300/bin/dsp56300-asm /usr/local/bin/dsp56300-asm; fi
 
 # Make toolchains globally executable and readable, but writable only by root
-RUN chmod -R a+rx /opt/radare2 /opt/ghidra /opt/jadx /opt/apktool /opt/capa /opt/goresym /opt/pycdc /opt/binhexconv /opt/dsp56300 /opt/dotnet-tools /opt/re-venv /usr/lib/die /opt/yara-rules \
+RUN chmod -R a+rx /opt/radare2 /opt/zword /opt/ghidra /opt/jadx /opt/apktool /opt/capa /opt/goresym /opt/pycdc /opt/binhexconv /opt/dsp56300 /opt/dotnet-tools /opt/re-venv /usr/lib/die /opt/yara-rules \
     && chmod a+rx /usr/bin/diec
 
 # Copy the MCP server script into /opt/re-mcp (mount-safe) and create unbuffered wrapper in PATH

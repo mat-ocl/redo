@@ -2,15 +2,16 @@
 
 [![Build & Publish Docker Image](https://github.com/mat-ocl/redo/actions/workflows/docker-image.yml/badge.svg)](https://github.com/mat-ocl/redo/actions/workflows/docker-image.yml)
 
-**`redo`** (`ghcr.io/mat-ocl/redo:latest`) is a hardened, air-gapped Docker environment and **Model Context Protocol (MCP)** server (`re_mcp_server.py`) that equips AI coding agents (Antigravity, Zed, Claude Code, Cursor, Windsurf, VS Code) and human analysts with **52 specialized reverse-engineering, binary triage, decompilation, hex conversion, crypto/data transform, and DSP analysis tools**.
+**`redo`** (`ghcr.io/mat-ocl/redo:latest`) is a hardened, air-gapped Docker environment and **Model Context Protocol (MCP)** server (`re_mcp_server.py`) that equips AI coding agents (Antigravity, Zed, Claude Code, Cursor, Windsurf, VS Code) and human analysts with **61 specialized reverse-engineering, binary triage, decompilation, hex conversion, crypto/data transform, and DSP analysis tools**.
 
 ---
 
 ## Key Features
 
 - **Air-Gapped & Privilege-Dropped Execution**: Runs with `--network none`, `cap_drop: ALL`, `no-new-privileges:true`, a read-only `/workspace/samples` mount, and drops root privileges to unprivileged user `ubuntu` (`UID 1000`) via `gosu`.
-- **52 Turnkey MCP Tools**: Unified FastMCP server (`re_mcp_server.py`) covering Native PE/ELF/Mach-O, C++ RTTI/VTables, **Motorola DSP56300** 24-bit DSP ROMs, Binary/Hex-Text inspection & conversion (`BinHexConv`), CyberChef-style Crypto/S-Box transforms (`crypto_and_data_transform`), Algorithm Reimplementation Skeletons (`generate_algorithm_skeleton`), .NET/C#, Android APK/DEX, Python/PyInstaller, Go, WebAssembly, Electron ASAR/JS, Firmware/Installers, and Dynamic Tracing.
-- **Persistent Ghidra 12.2 Headless Cache**: Automatically fingerprints binaries into `<project>/output/ghidra_cache/` so subsequent `ghidra_decompile_function` calls execute in ~3–5 seconds, plus a `fast_mode=True` option that decompiles functions in 20MB+ C++ binaries in ~8 seconds without waiting for full-program auto-analysis.
+- **61 Turnkey MCP Tools**: Unified FastMCP server (`re_mcp_server.py`) covering **Zword 0.2.7** (fast Rust AI-native decompiler with byte-level provenance, binary diffing, lifted-IR emulation, Apple/console/firmware & `.i64` support), Ghidra 12.2 Headless, Radare2, Native PE/ELF/Mach-O, C++ RTTI/VTables, **Motorola DSP56300** 24-bit DSP ROMs, Binary/Hex-Text inspection & conversion (`BinHexConv`), CyberChef-style Crypto/S-Box transforms (`crypto_and_data_transform`), Algorithm Reimplementation Skeletons (`generate_algorithm_skeleton`), .NET/C#, Android APK/DEX, Python/PyInstaller, Go, WebAssembly, Electron ASAR/JS, Firmware/Installers, and Dynamic Tracing.
+- **Zword 0.2.7 AI-Native Fast Decompiler + Persistent Store**: Uses [`sai2fast/zword`](https://github.com/sai2fast/zword) with a content-addressed store under `<project>/output/zword_store` for sub-second single-function decompilation, multi-threaded whole-binary sweeps, one-call xrefs/dataflow/constant search, build-to-build binary diffing, and safe lifted-IR emulation.
+- **Persistent Ghidra 12.2 Headless Cache**: Automatically fingerprints binaries into `<project>/output/ghidra_cache/` so subsequent `ghidra_decompile_function` calls execute in ~3–5 seconds, plus a `fast_mode=True` option—ideal for exotic ISAs, raw headerless PowerPC/MIPS/RISC-V/DSP56300 firmware, custom post-scripts, and cross-checking `partial` Zword functions.
 - **Motorola DSP56300 Toolchain (`dsp56300-disasm` & `dsp56300-asm`)**: Native support for disassembling and assembling 24-bit Motorola/Freescale/NXP DSP56300 code (`u24be`, `u24le`, `u32le`, `u32be`, `u24be_swap16`) including direct byte-offset slicing from larger firmware or host binaries.
 - **LLM-Friendly Binary Hex Inspection & Conversion (`BinHexConv` / `bin2hext`)**: Built-in `binary_hex_dump` (with wildcard hex pattern search `F0 43 ??`, canonical hex+ASCII, and `u24be` 24-bit DSP word tables) and `binary_hex_convert` (powered by [`mat-ocl/binhexconv`](https://github.com/mat-ocl/binhexconv)) for converting binary/SysEx/ROM files to hexadecimal text and back.
 - **Strictly Per-Project Installation & Isolation**: `install_plugin.ps1` installs `redo` **exclusively inside the target project folder** (`<Project>/.agents/plugins/redo/`, `<Project>/.zed/settings.json`, `<Project>/.cursor/mcp.json`, `<Project>/.mcp.json`, `<Project>/.vscode/mcp.json`)—never into global editor settings. Each project runs its own isolated container mounting **only** `<Project>/samples`, `<Project>/output`, and `<Project>`.
@@ -32,7 +33,7 @@ flowchart LR
 
     subgraph Container["Docker Container (ghcr.io/mat-ocl/redo:latest, --network none)"]
         MCP["FastMCP Server\n(/opt/re-mcp/re_mcp_server.py)"]
-        Native["Native & C++\nGhidra 12.2, Radare2, DIE, capa, FLOSS, YARA, RTTI/VTables"]
+        Native["Native & C++\nZword 0.2.7, Ghidra 12.2, Radare2, DIE, capa, FLOSS, YARA, RTTI/VTables"]
         DSP["DSP, Hex & Firmware\ndsp56300-disasm, dsp56300-asm, binhexconv, binwalk, unsquashfs"]
         Managed["Managed & Web\nilspycmd, JADX, Apktool, pycdc, GoReSym, WABT, ASAR"]
         Dynamic["Dynamic & Debug\ngdb-multiarch, lldb, strace, ltrace, qemu-user"]
@@ -173,7 +174,7 @@ To remove `redo` from a project (`<Project>/.agents/plugins/redo`, `.zed/setting
 
 ---
 
-## Complete MCP Tool Reference (52 Tools)
+## Complete MCP Tool Reference (61 Tools)
 
 ### 1. Workspace, File Staging, Binary/Hex-Text & Crypto Transforms
 | MCP Tool | Description |
@@ -204,7 +205,31 @@ To remove `redo` from a project (`<Project>/.agents/plugins/redo`, `.zed/setting
 | `dsp56300_disassemble` | `dsp56300-disasm` | Disassemble Motorola DSP56300 24-bit program memory (`u24be`, `u24le`, `u32le`, `u32be`, `u24be_swap16`) with start address (`-s`), instruction count (`-n`), and embedded binary slicing (`byte_offset`/`byte_length`). |
 | `dsp56300_assemble` | `dsp56300-asm` | Assemble Motorola DSP56300 assembly files or inline assembly strings into `u24be`, `u24le`, `u32le`, or `.lod` format. |
 
-### 4. Native Disassembly & Decompilation (Radare2 & Ghidra 12.2 Headless)
+### 4. Fast AI-Native Decompilation, Diffing, Emulation & Apple/Firmware Analysis (Zword 0.2.7)
+| MCP Tool | Underlying Engine | Description |
+| :--- | :--- | :--- |
+| `zword_inspect` | `zword inspect` / `i64-inspect` | Fast inspection of executables, PE details (`pe_detail=True`), Apple/console/firmware containers, and read-only 64-bit IDA `.i64` databases (`i64_section`). |
+| `zword_find_functions` | `zword find-function` / `function-at` / `preview-function-inventory` | One-call function lookup by name/substring, address-to-function resolution, or full discovered function listing without a sweep. |
+| `zword_decompile_function` | `zword decompile` | Fast typed C pseudocode with auto-DWARF/PDB & C++ vtable slots; supports `output_mode="text"`, `"evidence"` (per-line original bytes), `"emit_c"`, or `"json"`. |
+| `zword_decompile_all` | `zword sweep-export` | Multi-threaded whole-binary sweep decoded into a single grep-searchable `.c` file under `<project>/output/` in seconds. |
+| `zword_xrefs_and_callgraph` | `zword xrefs` / `callers` / `callees` / `caller-args` / `value-origin` / `value-uses` | One-call cross-references (including `.bss`), callers/callees, call-site argument recovery, and intra-procedural backward/forward dataflow. |
+| `zword_search` | `zword find-string` / `search-const` / `search-insns` / `search-bytes` / `classes` / `class` | Search strings + referencing functions, crypto/magic constants (`crc32`, `aes_sbox`, `sha256_k`), instruction sequences, wildcard byte patterns, and C++ RTTI/vtable classes. |
+| `zword_diff_binaries` | `zword diff` | Compare two builds (`summary`, `changed`, `identical`, `added`, `removed`, `pair` pseudocode diff, optional `no_names=True` for stripped binaries). |
+| `zword_emulate_function` | `zword emulate` / `emulate-until` | Safely interpret Zword's lifted IR (x86-64 / AArch64) with custom args/buffers/stubs to evaluate decoders or checksums without executing host code. |
+| `zword_firmware_and_apple` | `zword firmware` / `kernel` / `dyld-cache` / `metadata` / `interop-*` | Raw/microcontroller firmware (Cortex-M/ARM/AArch64/m68k/GBA/DOS/HEX/SREC/UF2), Apple iBoot/SEP/kernelcache/dyld cache/ObjC-Swift metadata, and Ghidra/IDA annotation import & export. |
+
+#### Zword vs. Ghidra: When to Use Which
+| Scenario | Prefer **Zword** (`zword_*`) | Prefer **Ghidra** (`ghidra_*`) |
+| :--- | :--- | :--- |
+| Standard PE / ELF / Mach-O (`x86-64`, `i386`, `AArch64/arm64e`, `ARM32/Thumb`, `RISC-V`, `PowerPC`, `MIPS`, `m68k`, 16-bit NE/DOS) | **Default first choice** — ms–s turnaround, low RAM, auto DWARF/PDB + C++ vtables, byte-level provenance | Fallback when Zword marks a function `partial`/`unsupported` (unvalidated jump tables, C++/Rust catch blocks, `-fno-plt` GOT calls) |
+| Whole-binary decompilation (`*_decompile_all`) | **Strongly preferred** — multi-threaded Rust sweep finishes thousands of functions in seconds | Use for architectures/raw blobs unsupported by Zword |
+| One-call xrefs, `caller-args`, dataflow, constant/insn search, build diffing, safe IR emulation | **Yes** — built-in single-call tools | No headless MCP equivalent for diffing/IR-emulation |
+| Apple IPSW, IM4P/IMG4, iBoot, SEP, kernelcache, dyld shared cache, ObjC/Swift, `.i64` | **Yes** — native zero-extraction support | Requires manual preprocessing / custom loaders |
+| Intel HEX / Motorola S-record / UF2 (Cortex-M, ARM, AArch64, m68k) & console formats (PS1–PS5, Vita, Wii U, Xbox XBE, GBA) | **Yes** — native loaders & address mapping | Use for HEX/SREC/UF2 targeting RISC-V, Xtensa, AVR, or 8051 |
+| Headerless raw `.bin`/`.rom` firmware (PowerPC `ppc_be`, MIPS, RISC-V, SPARC, TriCore) & exotic ISAs (Motorola DSP56300, SuperH, PIC, 8051, eBPF) | Raw loader only covers `cortex-m`, `arm`, `aarch64`, `m68k`, `gba`, `com`, iBoot/SEP | **Required** — use `ghidra_*` (`processor="PowerPC:BE:32:default"` / `"DSP56300:BE:24:default"`) + `r2_*` / `dsp56300_*` |
+| Custom headless Java/Python post-scripts (`-postScript`) & custom memory loaders | Bridge annotations via `interop_import` / `interop_export` | **Required** (`ghidra_headless_analyze`) |
+
+### 5. Native Disassembly & Decompilation (Radare2 & Ghidra 12.2 Headless)
 | MCP Tool | Underlying Engine | Description |
 | :--- | :--- | :--- |
 | `ghidra_decompile_function` | Ghidra 12.2 Headless | Decompile a single function (by name or hex address) into C pseudocode. Uses persistent project caching and supports `fast_mode=True` (~8s on large C++ binaries). |
@@ -221,7 +246,7 @@ To remove `redo` from a project (`<Project>/.agents/plugins/redo`, `.zed/setting
 | `r2_decompile_function` | `r2` (`pdc`) | Quick C-like pseudocode generation via Radare2. |
 | `generate_algorithm_skeleton` | `r2` (`agfj` + `pdc`) + `pefile`/`pyelftools` | Generate a runnable Python (`.py`) or C# (`.cs`) algorithm reimplementation skeleton from a function's CFG basic blocks, pseudocode, immediate constants, and embedded `.rdata`/`.data` lookup tables (`table_vas`). |
 
-### 5. Managed Runtimes, Bytecode, WebAssembly & Electron
+### 6. Managed Runtimes, Bytecode, WebAssembly & Electron
 | MCP Tool | Underlying Engine | Description |
 | :--- | :--- | :--- |
 | `dotnet_list_types` | `ilspycmd` 11.2 | List all namespaces, classes, interfaces, structs, and enums in a .NET assembly. |
@@ -239,7 +264,7 @@ To remove `redo` from a project (`<Project>/.agents/plugins/redo`, `.zed/setting
 | `js_beautify_file` / `js_deobfuscate` | `js-beautify`, `synchrony`, `deobfuscator` | Format minified JavaScript or deobfuscate packed JS bundles. |
 | `rea_analyze` | `@morluto/rea` | Static analysis summary for scripts and application directories. |
 
-### 6. Archives, Firmware & Dynamic Tracing
+### 7. Archives, Firmware & Dynamic Tracing
 | MCP Tool | Underlying Engine | Description |
 | :--- | :--- | :--- |
 | `archive_list` / `archive_extract` | `7z`, `innoextract`, `unsquashfs` | List or extract `.zip`, `.7z`, `.rar`, `.msi`, `.cab`, `.iso`, InnoSetup `.exe`, NSIS `.exe`, and SquashFS images. |
@@ -318,6 +343,7 @@ Inside the interactive container shell, the following shortcuts are preloaded in
 - `floss-clean <binary>` &rarr; Extracts obfuscated strings only
 - `goresym-dump <go_binary>` &rarr; Recovers Go symbols and types
 - `bin2hex <input.bin> [output.hex]` / `hex2bin <input.hex> [output.bin]` &rarr; Converts binary files to hex text and back via `bin2hext` (`binhexconv`)
+- `zw-decomp <binary> <func_or_addr>` / `zw-find <binary> <query>` / `zw-strings <binary> <text>` / `zw-sweep <binary>` &rarr; Quick Zword CLI helpers backed by `/workspace/output/zword_store`
 
 ---
 
@@ -346,7 +372,7 @@ How each editor discovers `redo` inside `<ProjectDir>` without touching global u
 │       └── docker-image.yml    # GitHub Actions CI/CD workflow (builds, smoke-tests & publishes to GHCR on v* tags)
 ├── Dockerfile                  # 4-stage Ubuntu 24.04 container build (includes dsp56300-disasm & binhexconv)
 ├── compose.yml                 # Hardened 'static' and 'dynamic' Docker Compose profiles
-├── re_mcp_server.py            # FastMCP server exposing 50 reverse-engineering, hex & DSP tools
+├── re_mcp_server.py            # FastMCP server exposing 61 reverse-engineering, Zword, hex & DSP tools
 ├── run_re_mcp.ps1              # Per-project Windows PowerShell MCP stdio launcher
 ├── run_re_mcp.sh               # Per-project Linux / macOS / WSL Bash MCP stdio launcher
 ├── install_plugin.ps1          # Per-project installer for Antigravity, Zed, Cursor, Claude Code & VS Code

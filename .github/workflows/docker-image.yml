@@ -48,7 +48,7 @@ jobs:
               and any("tool" in ast.unparse(d) for d in n.decorator_list)
           ]
           print(f"[+] re_mcp_server.py AST valid ({len(tools)} MCP tools registered)")
-          assert len(tools) >= 50, f"Expected at least 50 MCP tools, found {len(tools)}"
+          assert len(tools) >= 60, f"Expected at least 60 MCP tools, found {len(tools)}"
           EOF
 
       - name: Free Runner Disk Space for Multi-Stage RE Toolchain Build
@@ -109,8 +109,10 @@ jobs:
           docker run --rm "${IMAGE_LOWER}" /bin/bash -c "
             set -e
             echo '[*] Verifying installed RE & DSP toolchains...'
-            which r2 rabin2 ghidra-headless jadx apktool capa GoReSym diec ilspycmd dsp56300-disasm binhexconv bin2hext re-mcp-server
+            which r2 rabin2 zword zword-mcp ghidra-headless jadx apktool capa GoReSym diec ilspycmd dsp56300-disasm binhexconv bin2hext re-mcp-server
             r2 -v
+            zword --version
+            zword-mcp --version
             diec --version
             capa --version
             jadx --version

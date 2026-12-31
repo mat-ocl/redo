@@ -108,3 +108,43 @@ hex2bin() {
     bin2hext -h "$1" "$out_file"
     echo "[+] Saved binary to $out_file"
 }
+
+# Zword Quick Helpers (reusing shared /workspace/output/zword_store)
+# Usage: zw-decomp <binary> <name_or_0xaddr>
+zw-decomp() {
+    if [ "$#" -lt 2 ]; then
+        echo "Usage: zw-decomp <binary> <name_or_0xaddr>"
+        return 1
+    fi
+    zword decompile --text --budget-ms 30000 --store /workspace/output/zword_store -- "$1" "$2"
+}
+
+# Usage: zw-find <binary> <substring>
+zw-find() {
+    if [ "$#" -lt 2 ]; then
+        echo "Usage: zw-find <binary> <substring>"
+        return 1
+    fi
+    zword find-function --contains --ignore-case --budget-ms 30000 --store /workspace/output/zword_store -- "$1" "$2"
+}
+
+# Usage: zw-strings <binary> <text>
+zw-strings() {
+    if [ "$#" -lt 2 ]; then
+        echo "Usage: zw-strings <binary> <text>"
+        return 1
+    fi
+    zword find-string --ignore-case --budget-ms 30000 --store /workspace/output/zword_store -- "$1" "$2"
+}
+
+# Usage: zw-sweep <binary> [output.tsv]
+zw-sweep() {
+    if [ "$#" -lt 1 ]; then
+        echo "Usage: zw-sweep <binary> [output.tsv]"
+        return 1
+    fi
+    local out_file="${2:-/workspace/output/$(basename "${1%.*}")_zword_sweep.tsv}"
+    rm -f "$out_file"
+    zword sweep-export --output "$out_file" --store /workspace/output/zword_store -- "$1"
+    echo "[+] Saved sweep TSV to $out_file"
+}

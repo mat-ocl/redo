@@ -1,8 +1,9 @@
 ---
 name: reverse-engineering
 description: >-
-  Reverse-engineer native PE/ELF/Mach-O binaries, Motorola DSP56300 firmware/ROMs,
-  C++ RTTI/VTables, .NET assemblies, Android APKs, PyInstaller/Python bytecode,
+  Reverse-engineer native PE/ELF/Mach-O binaries (with Zword, Ghidra 12.2, and Radare2),
+  Apple containers/kernelcaches/dyld caches, Motorola DSP56300 firmware/ROMs, C++ RTTI/VTables,
+  IDA .i64 databases, .NET assemblies, Android APKs, PyInstaller/Python bytecode,
   Go binaries, WebAssembly, and Electron ASAR archives using the containerized redo MCP server.
 ---
 
@@ -12,19 +13,38 @@ Use the `redo` MCP server whenever analyzing compiled binaries, DSP firmware, or
 
 ## 1. Per-Project Path Handling
 - Pass the relative path inside the active project (e.g. `samples/target.exe`) or full path inside the active workspace directly to the MCP tools.
-- All extracted files, decompilations, DSP assembly listings, algorithm skeletons, and cached Ghidra projects are automatically written to `<project>/output/`.
+- All extracted files, decompilations, DSP assembly listings, algorithm skeletons, Zword stores (`<project>/output/zword_store`), and cached Ghidra projects (`<project>/output/ghidra_cache`) are automatically written to `<project>/output/`.
 
-## 2. Recommended Analysis Sequence
+## 2. Zword vs. Ghidra: When to Use Which
+- **Prefer Zword (`zword_*`) FIRST** for:
+  - Standard **PE / ELF / Mach-O** binaries (`x86-64`, `i386`, `AArch64/arm64e`, `ARM32/Thumb`, `RISC-V`, `PowerPC`, `MIPS`, `m68k`, 16-bit NE/DOS): millisecond–second single-function decompilation (`zword_decompile_function`) and whole-binary sweeps (`zword_decompile_all`) with low RAM and auto-loaded DWARF/PDB + C++ RTTI vtable resolution.
+  - **Byte-backed provenance** (`output_mode="evidence"` / `"json"`): explicitly separates observed bytes/tables from inferred pseudocode and flags `complete` vs `partial`.
+  - **One-call xrefs, callers/callees, call-site arguments (`caller_args`), backward/forward dataflow (`value_origin`/`value_uses`), string xrefs (`zword_search(mode="string")`), crypto constant search (`mode="constant"`), and instruction/byte patterns**.
+  - **Binary diffing** (`zword_diff_binaries`) and **safe lifted-IR emulation** (`zword_emulate_function`, x86-64/AArch64) without host code execution.
+  - **Apple formats** (IPSW, IM4P/IMG4, iBoot, SEP, kernelcaches, dyld shared caches, ObjC/Swift metadata), **Intel HEX / S-record / UF2** (Cortex-M/ARM/AArch64/m68k), **console binaries** (PS1–PS5, Vita, Wii U RPX/RPL, Xbox XBE, GBA), and **read-only IDA `.i64` inspection** (`zword_inspect`).
+- **Use Ghidra (`ghidra_*`) INSTEAD OF (or after) Zword** for:
+  - **Unsupported / exotic ISAs**: Motorola DSP56300 (`processor="DSP56300:BE:24:default"`), TriCore, SuperH, PIC, 8051, ColdFire, Z80, eBPF, or HEX/SREC/UF2 images targeting RISC-V/Xtensa/AVR/8051.
+  - **Headerless raw `.bin`/`.rom` firmware blobs outside Zword's raw loader**: raw Big-Endian PowerPC (`PowerPC:BE:32:default`), raw MIPS, raw RISC-V, raw SPARC — use `ghidra_*` + `r2_*`.
+  - **Fallback on `partial` / `unsupported` Zword functions**: unvalidated indirect jump tables (`__jump_indirect`), complex C++/Rust exception catch blocks, ELF `-fno-plt` GOT calls, or custom calling conventions.
+  - **Custom Ghidra Java/Python post-scripts (`ghidra_headless_analyze`)** or custom memory loaders (you can move annotations between Zword and Ghidra via `zword_firmware_and_apple(mode="interop_import"|"interop_export")`).
+
+## 3. Recommended Analysis Sequence
 1. **Triage, Section Offsets & VA->File-Offset Resolution**:
    - Call `file_triage` and `diec_detect` to identify file format, compiler, linker, protector/packer (UPX, VMProtect, Themida), and section entropy.
    - Call `pe_elf_headers` for section VAs, RVAs, raw file offsets (`PointerToRawData` / `sh_offset`), Shannon entropy, exports, TLS callbacks, and PE resource directories. Pass `lookup_va="0x870b50, 0x8714e0"` to resolve one or more VAs/RVAs directly to their raw file offsets.
+   - Call `zword_inspect` for fast inspection of PE details (`pe_detail=True`), Mach-O/Apple containers, console formats, or `.i64` IDA databases (`i64_section="functions"|"names"|"types"`).
    - Call `yara_scan` (`ruleset="all_die"`, `"peid"`, `"packer"`, or `"crypto"`) to scan for packer or cryptographic signatures.
-2. **C++ & Native Binary Analysis + Raw Firmware (`ppc`, `arm`, `mips`, `m68k`) + Algorithm Skeletons**:
-   - Call `cpp_rtti_and_vtables` to reconstruct MSVC/Itanium class inheritance hierarchies and VTable virtual addresses.
-   - Call `r2_disassemble_function`, `r2_decompile_function`, or `ghidra_decompile_function` (use `fast_mode=True` on >5MB binaries for rapid single-function decompilation) on target exports or VTable method addresses.
-   - For headerless raw `.bin`/`.rom` firmware blobs (e.g. 32-bit Big-Endian PowerPC `ppc_be`, ARM, MIPS, m68k, Tricore):
-     - Pass `arch="ppc", bits=32, big_endian=True` (and optional `base_addr="0x..."`) to `r2_list_functions`, `r2_disassemble_function` (pass `num_instructions=64` for linear disassembly), `r2_decompile_function`, `r2_xrefs`, `r2_callgraph`, or `generate_algorithm_skeleton`.
-     - Pass `processor="PowerPC:BE:32:default"` (and optional `base_address="0x..."`) to `ghidra_decompile_function`, `ghidra_list_functions`, or `ghidra_decompile_all` for full Ghidra C decompilation of raw firmware.
+2. **Native & C++ Binary Analysis (Zword Primary, Ghidra/r2 Secondary) + Raw Firmware + Algorithm Skeletons**:
+   - Use **Zword** for fast discovery, cross-referencing, and decompilation:
+     - `zword_find_functions` (search by name/substring, resolve `address="0x..."`, or list functions without a sweep).
+     - `zword_search` (`mode="string"` for strings + referencing functions, `"constant"` for magic/crypto constants like `crc32`/`aes_sbox`, `"instructions"`, `"bytes"`, `"classes"`/`"class"` for C++ RTTI/vtables).
+     - `zword_xrefs_and_callgraph` (`mode="callers"|"callees"|"xrefs"|"caller_args"|"value_origin"|"value_uses"`).
+     - `zword_decompile_function` (`output_mode="text"|"evidence"|"emit_c"|"json"`) or `zword_decompile_all` (multi-threaded sweep decoded to a searchable `.c` file in `<project>/output/`).
+     - `zword_diff_binaries` to compare two builds, or `zword_emulate_function` to evaluate pure decoders/checksums safely in Zword's lifted IR emulator.
+   - Also call `cpp_rtti_and_vtables` for direct MSVC/Itanium VTable address recovery, `r2_disassemble_function` for fast raw assembly verification, and `ghidra_decompile_function` (`fast_mode=True` on >5MB binaries) whenever Zword marks a function `partial`/`unsupported` or for exotic ISAs.
+   - For **raw firmware blobs**:
+     - Cortex-M, ARM, AArch64, m68k/m68020, GBA, DOS `.COM`, Apple iBoot/SEP, Intel HEX/S-record/UF2: use `zword_firmware_and_apple(mode="firmware", operation="inspect"|"select", arch=..., base_address=...)`, then pass the returned `binary_id` to `zword_decompile_function` / `zword_decompile_all`.
+     - Headerless raw **PowerPC (`ppc_be`)**, MIPS, RISC-V, SPARC, TriCore blobs: pass `arch="ppc", bits=32, big_endian=True` (and optional `base_addr="0x..."`) to `r2_*` / `generate_algorithm_skeleton`, and `processor="PowerPC:BE:32:default"` (and optional `base_address="0x..."`) to `ghidra_decompile_function`, `ghidra_list_functions`, or `ghidra_decompile_all`.
    - Call `generate_algorithm_skeleton` (`target_language="python"` or `"csharp"`, optional `table_vas="0x870b50:256, 0x8714e0:72"`) to extract a function's Control Flow Graph (`agfj`), pseudocode (`pdc`), immediate constants, and referenced `.rdata`/`.data` lookup tables into a runnable `.py` or `.cs` implementation skeleton in `<project>/output/`.
 3. **Motorola DSP56300 Firmware & DSP Analysis**:
    - Call `dsp56300_disassemble` to decode 24-bit Motorola DSP56300 program words into readable assembly (`dsp56300-disasm`).
@@ -37,10 +57,10 @@ Use the `redo` MCP server whenever analyzing compiled binaries, DSP firmware, or
    - Use `byte_offset` and `byte_length` when DSP56300 code is embedded inside a larger host binary or firmware file, and `save_output=True` to persist the full `.asm` file in `<project>/output/` for `search_workspace_files`.
    - Call `dsp56300_assemble` (`dsp56300-asm`) to assemble `.asm` files or inline DSP56300 instructions into binary or `.lod` format.
 4. **Managed / Bytecode / Archive Targets**:
-   - **.NET / C#**: `dotnet_list_types`, `dotnet_decompile`
-   - **Android / JVM**: `jadx_extract_manifest`, `jadx_list_classes`, `jadx_decompile_class`, `apktool_decode`
+   - **.NET / C#**: `dotnet_list_types`, `dotnet_decompile` (prefer `ilspycmd` for full C# projects)
+   - **Android / JVM**: `jadx_extract_manifest`, `jadx_list_classes`, `jadx_decompile_class`, `apktool_decode` (prefer `jadx` for idiomatic Java)
    - **Python**: `pyinstaller_extract_and_decompile`, `pyc_decompile`
-   - **Go**: `go_extract_symbols`
+   - **Go**: `go_extract_symbols` + `zword_decompile_function`
    - **WebAssembly**: `wasm_decompile`
    - **Electron / JS**: `asar_list`, `asar_extract`, `js_deobfuscate`, `js_beautify_file`
 5. **Binary Hex Inspection, Conversion & CyberChef-Style Crypto Transforms**:

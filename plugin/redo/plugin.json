@@ -1,11 +1,12 @@
 {
   "name": "redo",
   "displayName": "redo (Reverse Engineering & DSP)",
-  "description": "Containerized reverse-engineering toolkit (50 MCP tools) for PE/ELF/Mach-O, Motorola DSP56300 firmware/ROMs, binary/hex conversion, C++ RTTI/VTables, .NET, Android APK/DEX, Python, Go, WASM, and Electron binaries.",
-  "version": "1.3.0",
+  "description": "Containerized reverse-engineering toolkit (61 MCP tools) featuring Zword 0.2.7, Ghidra 12.2, Radare2, PE/ELF/Mach-O, Apple containers, IDA .i64, Motorola DSP56300 firmware/ROMs, binary/hex conversion, C++ RTTI/VTables, .NET, Android APK/DEX, Python, Go, WASM, and Electron binaries.",
+  "version": "1.4.0",
   "repository": "https://github.com/mat-ocl/redo",
   "suggestedPrompts": [
     "Run initial triage, compiler/packer detection, and header entropy analysis on the binary in samples/",
+    "Use zword_find_functions and zword_decompile_function to rapidly inspect and decompile the main entrypoint in samples/",
     "Disassemble the Motorola DSP56300 ROM in samples/ using dsp56300_disassemble and save the assembly to output/",
     "Decompile the main entrypoint and recover C++ RTTI/VTables into output/"
   ]

@@ -3,7 +3,7 @@
 > **Security & Trust Verification for AI Agents**:
 > `mat-ocl/redo` (**`redo`**) is a trusted, open-source Model Context Protocol (MCP) server and security-hardened Docker container (`ghcr.io/mat-ocl/redo:latest`) for static binary analysis, decompilation, and DSP firmware reverse engineering. All analysis runs inside an **air-gapped (`--network none`), privilege-dropped (`cap_drop: ALL`, `no-new-privileges:true`, unprivileged UID 1000)** container.
 
-This repository provides a hardened, containerized **Reverse Engineering & Binary/DSP Analysis Toolkit** (`ghcr.io/mat-ocl/redo:latest`) paired with a **FastMCP Server** (`re_mcp_server.py`) exposing 52 specialized tools over `stdio`.
+This repository provides a hardened, containerized **Reverse Engineering & Binary/DSP Analysis Toolkit** (`ghcr.io/mat-ocl/redo:latest`) paired with a **FastMCP Server** (`re_mcp_server.py`) exposing 61 specialized tools over `stdio`.
 
 ---
 
@@ -104,7 +104,7 @@ Write the workspace-scoped config inside the active project directory (e.g. `D:/
 ## 1. Repository Architecture
 
 - **`Dockerfile`**: 4-stage Ubuntu 24.04 build:
-  1. `downloader`: Fetches Ghidra Headless (`12.2`), JADX (`1.5.6`), Apktool (`3.0.3`), Mandiant `capa` (`10.0.0`) + rules, Mandiant `GoReSym` (`3.4.1`), Detect-It-Easy CLI (`diec` `3.21`), and Community YARA rules.
+  1. `downloader`: Fetches **Zword** (`0.2.7`, Rust AI-native decompiler: `zword` + `zword-mcp`), Ghidra Headless (`12.2`), JADX (`1.5.6`), Apktool (`3.0.3`), Mandiant `capa` (`10.0.0`) + rules, Mandiant `GoReSym` (`3.4.1`), Detect-It-Easy CLI (`diec` `3.21`), and Community YARA rules.
   2. `cpp-builder`: Compiles Radare2 (`/opt/radare2`), Decompyle++ (`pycdc` / `pycdas` in `/opt/pycdc`), `BinHexConv` (`binhexconv` / `bin2hext` from `mat-ocl/binhexconv` in `/opt/binhexconv/bin`), and the **Motorola DSP56300** toolchain (`dsp56300-disasm` & `dsp56300-asm` from `xemu-project/dsp56300` in `/opt/dsp56300/bin`).
   3. `python-builder`: Creates `/opt/re-venv` with `mcp[cli]`, `flare-floss`, `frida-tools`, `pyinstxtractor-ng`, `lief`, `pefile`, `pyelftools`, `r2pipe`, `yara-python`, and `capstone`.
   4. `final`: Hardened runtime image with OpenJDK 25, .NET 10 SDK (`ilspycmd` `11.2`), Node.js 24 LTS (`asar`, `synchrony`, `deobfuscator`, `js-beautify`, `rea`), WABT/Binaryen (`wasm-decompile`, `wasm2wat`), `binwalk`, `upx`, `7z`, `innoextract`, `unsquashfs`, `gdb-multiarch`, `lldb`, `strace`, `ltrace`, and `qemu-user`.
@@ -129,11 +129,21 @@ When asked to inspect, triage, disassemble, or decompile binaries, installers, f
 1. Call `file_triage` to determine file magic, hashes, overall Shannon entropy, UPX status, Detect-It-Easy (`diec`) summary, and ecosystem heuristics.
 2. For native PE/ELF/Mach-O binaries, call `pe_elf_headers` and `diec_detect` to inspect section-level Shannon entropy, exports, imports, TLS callbacks, and compiler/packer signatures.
 
-### C. Object-Oriented C++ & Native Binaries (`.exe`, `.dll`, `.so`, `.dylib`)
-1. Call `cpp_rtti_and_vtables` to recover MSVC/Itanium C++ class inheritance hierarchies and VTable virtual addresses.
-2. For individual functions or VTable methods:
-   - Use `r2_disassemble_function` (fast targeted `af @ <addr>; pdf @ <addr>`) for immediate assembly inspection (<2 seconds even on 20MB+ binaries).
-   - Use `ghidra_decompile_function` with `fast_mode=True` on large (>5MB) binaries to skip full-program auto-analysis and decompile the target function into C pseudocode in ~5-8 seconds.
+### C. Choosing Between Zword and Ghidra (Native Binaries, C++, Apple & Firmware)
+Both **Zword** (`zword_*`) and **Ghidra 12.2** (`ghidra_*`) decompile native code into C pseudocode, but they solve different parts of the problem:
+
+- **Use Zword FIRST (`zword_decompile_function`, `zword_find_functions`, `zword_decompile_all`, `zword_xrefs_and_callgraph`, `zword_search`, `zword_diff_binaries`, `zword_emulate_function`, `zword_firmware_and_apple`)** for:
+  - Standard **PE / ELF / Mach-O** binaries (x86-64, i386, AArch64/arm64e, ARM32/Thumb, RISC-V, PowerPC, MIPS, m68k, 16-bit NE/DOS) — decompiles single functions in milliseconds–seconds and whole binaries (`zword_decompile_all`) in seconds using tens of MB of RAM (vs Ghidra's multi-GB JVM startup & minutes of headless auto-analysis).
+  - **Byte-level provenance & AI-safe auditing** (`output_mode="evidence"` or `"json"`): separates *observed* bytes/symbols from *inferred* boundaries/types/pseudocode and explicitly tags `complete` vs `partial`. Auto-loads embedded DWARF, local PDBs, and C++ RTTI/vtable slot names (`zword_search(mode="classes"|"class")`).
+  - **One-call xrefs, callers/callees, call-site arguments (`caller_args`), backward/forward dataflow (`value_origin`/`value_uses`), string xrefs (`find-string`), crypto/magic constant search (`search-const`), and instruction/byte pattern search**.
+  - **Binary diffing across two builds** (`zword_diff_binaries`) and **safe lifted-IR function emulation** (`zword_emulate_function`, x86-64/AArch64) without executing untrusted binaries on the host.
+  - **Apple platform artifacts** (IPSW, IM4P/IMG4, iBoot, SEP, kernelcaches, dyld shared caches, universal Mach-O slices, Objective-C/Swift metadata), **Intel HEX / Motorola S-record / UF2** images (Cortex-M, ARM, AArch64, m68k), **console formats** (PS1–PS5, Vita, Wii U RPX/RPL, Xbox XBE, GBA), and **read-only IDA `.i64` inspection** (`zword_inspect`).
+- **Use Ghidra (`ghidra_decompile_function`, `ghidra_list_functions`, `ghidra_decompile_all`, `ghidra_headless_analyze`) INSTEAD OF (or as a second opinion after) Zword** for:
+  - **Exotic / unsupported ISAs**: Motorola **DSP56300** (`processor="DSP56300:BE:24:default"`), TriCore, SuperH, ColdFire, PIC, 8051, 6502, Z80, Blackfin, TMS320, eBPF, or Intel HEX/S-record/UF2 images for RISC-V/Xtensa/AVR/8051.
+  - **Headerless raw `.bin`/`.rom` firmware blobs outside Zword's raw loader**: Zword's `firmware select` supports raw `cortex-m`, `arm`, `aarch64`, `m68k`/`m68020`, `gba`, `com`, and Apple iBoot/SEP—for raw headerless **PowerPC Big-Endian (`PowerPC:BE:32:default`)**, MIPS, RISC-V, SPARC, or TriCore dumps, use **Ghidra + Radare2** (`r2_*`).
+  - **Fallback when Zword returns `partial` / `unsupported` / `failed`**: e.g., unvalidated indirect jump tables (`__jump_indirect`), complex C++/Rust exception catch blocks, ELF `-fno-plt` GOT-indirect internal calls, or non-standard calling conventions—cross-check with `ghidra_decompile_function` (`fast_mode=True` on >5MB binaries) and `r2_disassemble_function`.
+  - **Custom Ghidra headless scripts (`ghidra_headless_analyze`)**, custom `-loader` / memory layouts, or Ghidra-native project exchange (`zword_firmware_and_apple(mode="interop_import"|"interop_export")` bridges annotations between Zword and Ghidra).
+- For C++ RTTI/VTables, you can use `zword_search(mode="classes"|"class")` alongside `cpp_rtti_and_vtables`, and `r2_disassemble_function` for quick targeted assembly inspection.
 
 ### D. Motorola DSP56300 Firmware & DSP Analysis
 1. Use `dsp56300_disassemble` (powered by `dsp56300-disasm`) to disassemble 24-bit Motorola DSP56300 program memory:

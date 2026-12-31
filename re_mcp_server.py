@@ -1,7 +1,8 @@
 #!/opt/re-venv/bin/python3
 """
 Universal FastMCP Server for Containerized Reverse Engineering & Binary/DSP Analysis.
-Exposes Native (Radare2, Ghidra Headless with persistent project cache, Detect-It-Easy CLI,
+Exposes Native (Zword AI-native Rust decompiler/analyzer with persistent content-addressed store,
+Radare2, Ghidra Headless with persistent project cache, Detect-It-Easy CLI,
 capa, FLOSS, LIEF/pefile/pyelftools, C++ RTTI/VTables, Motorola DSP56300 disassembler/assembler,
 YARA scanner, GDB/LLDB headless batch), Android/JVM (JADX, Apktool), .NET/C# (ilspycmd),
 Python (pyinstxtractor-ng, pycdc), Go (GoReSym), WebAssembly (wabt, binaryen),
@@ -34,10 +35,10 @@ if os.path.isdir(_r2_lib) and _r2_lib not in os.environ.get("LD_LIBRARY_PATH", "
         else _r2_lib
     )
 
-# Ensure /opt/dsp56300/bin is on PATH if present
-_dsp_bin = "/opt/dsp56300/bin"
-if os.path.isdir(_dsp_bin) and _dsp_bin not in os.environ.get("PATH", ""):
-    os.environ["PATH"] = f"{_dsp_bin}:{os.environ.get('PATH', '')}"
+# Ensure /opt/dsp56300/bin and /opt/zword/bin are on PATH if present
+for _extra_bin in ("/opt/dsp56300/bin", "/opt/zword/bin"):
+    if os.path.isdir(_extra_bin) and _extra_bin not in os.environ.get("PATH", ""):
+        os.environ["PATH"] = f"{_extra_bin}:{os.environ.get('PATH', '')}"
 
 # Initialize the MCP server
 mcp = MCPServer("redo")
@@ -1149,12 +1150,18 @@ def file_triage(file_path: str) -> str:
             die_summary = "; ".join(ln.strip() for ln in die_res.stdout.splitlines() if ln.strip())
 
     ecosystems = []
+    if target.suffix.lower() == ".i64" or data[:4] == b"IDA2":
+        ecosystems.append("IDA Pro 64-bit database (.i64) (use zword_inspect with i64_section='functions'|'names'|'types')")
+    if target.suffix.lower() in {".hex", ".ihex", ".s19", ".s28", ".s37", ".srec", ".mot", ".uf2"} or data[:8] == b"UF2\nWQ]\x9e":
+        ecosystems.append("Microcontroller firmware image (Intel HEX / S-record / UF2) (use zword_firmware_and_apple mode='firmware', operation='inspect'|'select')")
+    if target.suffix.lower() in {".ipsw", ".im4p", ".img4"} or b"IM4P" in data[:64] or b"dyld_v1" in data[:32]:
+        ecosystems.append("Apple platform / firmware container (use zword_inspect and zword_firmware_and_apple)")
     if b".?AV" in data or b".?AU" in data:
-        ecosystems.append("MSVC C++ binary with RTTI (use cpp_rtti_and_vtables, ghidra_decompile_function)")
+        ecosystems.append("MSVC C++ binary with RTTI (use zword_search mode='classes', cpp_rtti_and_vtables, zword_decompile_function, or ghidra_decompile_function)")
     if target.suffix.lower() in {".lod", ".dsp", ".56k"} or b"_DATA P" in data[:1024] or (
         target.suffix.lower() in {".bin", ".rom"} and len(data) > 0 and (len(data) % 3 == 0 or len(data) % 4 == 0)
     ):
-        ecosystems.append("Potential DSP / Firmware ROM image (for Motorola DSP56300 use dsp56300_disassemble)")
+        ecosystems.append("Potential DSP / Firmware ROM image (for Motorola DSP56300 use dsp56300_disassemble; for raw Cortex-M/ARM/AArch64/m68k use zword_firmware_and_apple; for raw PowerPC/MIPS/RISC-V/DSP use ghidra_decompile_function + r2)")
     if b".vmp0" in data or b".vmp1" in data or b"VMProtect" in data:
         ecosystems.append("VMProtect packed/virtualized binary detected")
     if b"MEI\x0c\x0b\x0a\x0b\x0e" in data or b"PyInstaller" in data or b"pyi-runtime-tmpdir" in data:
@@ -1162,11 +1169,11 @@ def file_triage(file_path: str) -> str:
     if b"mscoree.dll" in data or b"BSJB" in data:
         ecosystems.append(".NET / C# managed assembly (use dotnet_list_types / dotnet_decompile)")
     if b"Go buildinf:" in data or b"runtime.main" in data or b"gopclntab" in data:
-        ecosystems.append("Go binary (use go_extract_symbols / r2 / ghidra)")
+        ecosystems.append("Go binary (use go_extract_symbols, zword_decompile_function, r2, or ghidra)")
     if b"rust_begin_unwind" in data or b".cargo/registry" in data:
-        ecosystems.append("Rust binary (use ghidra_decompile_all / r2)")
+        ecosystems.append("Rust binary (use zword_decompile_function / zword_decompile_all; fall back to ghidra_decompile_function on partial functions)")
     if b"AndroidManifest.xml" in data or b"classes.dex" in data:
-        ecosystems.append("Android APK/DEX (use jadx_list_classes / apktool_decode)")
+        ecosystems.append("Android APK/DEX (use jadx_list_classes / apktool_decode; zword_inspect for quick APK/DEX/JNI inspection)")
     if data[:4] == b"\x00asm":
         ecosystems.append("WebAssembly module (use wasm_decompile)")
     if target.suffix.lower() == ".asar" or b'"files":{' in data[:4096]:
@@ -1176,7 +1183,7 @@ def file_triage(file_path: str) -> str:
     if b"Nullsoft.NSIS" in data or b"Nullsoft Inst" in data:
         ecosystems.append("NSIS installer archive (use archive_list / archive_extract)")
 
-    eco_str = "\n  - ".join(ecosystems) if ecosystems else "Standard native binary / data (use pe_elf_headers, diec_detect, r2_binary_info, ghidra_decompile_function)"
+    eco_str = "\n  - ".join(ecosystems) if ecosystems else "Standard native binary / data (use pe_elf_headers, diec_detect, zword_find_functions / zword_decompile_function first; fall back to ghidra_decompile_function for exotic ISAs, raw PowerPC/MIPS/DSP blobs, or partial functions)"
 
     return (
         f"Path: {target}\n"
@@ -2144,6 +2151,1014 @@ def r2_decompile_function(
 
 
 # =====================================================================
+# Zword Fast AI-Native Decompiler & Binary Analysis Tools
+# =====================================================================
+
+_ZWORD_BINARY_ID_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+
+def _get_zword_store_dir(target: Optional[Path] = None) -> Path:
+    """Return the persistent per-project Zword content-addressed store under <project>/output/zword_store."""
+    store_dir = (_get_output_dir(target) / "zword_store").resolve()
+    store_dir.mkdir(parents=True, exist_ok=True)
+    return store_dir
+
+
+def _resolve_zword_target(binary_path_or_id: str) -> tuple[str, Optional[Path], Path]:
+    """
+    Accept either a workspace file path or a 64-hex-digit Zword binary_id.
+    Returns (cli_target, resolved_path_or_None, store_dir).
+    """
+    raw = binary_path_or_id.strip()
+    if not raw:
+        raise ValueError("binary_path_or_id cannot be empty.")
+    if _ZWORD_BINARY_ID_RE.match(raw):
+        return raw.lower(), None, _get_zword_store_dir(None)
+    target = _validate_path(raw)
+    return str(target), target, _get_zword_store_dir(target)
+
+
+def _append_zword_common_opts(
+    cmd: list[str],
+    store_dir: Path,
+    budget_ms: Optional[int] = None,
+    detail: Optional[str] = None,
+    kext: Optional[str] = None,
+    image: Optional[str] = None,
+    no_annotations: bool = False,
+    no_types: bool = False,
+    no_classes: bool = False,
+    no_debug_info: bool = False,
+) -> None:
+    """Append shared Zword CLI options to a command list."""
+    cmd.extend(["--store", str(store_dir)])
+    if budget_ms is not None:
+        cmd.extend(["--budget-ms", str(max(500, min(int(budget_ms), 600000)))])
+    if detail is not None:
+        d = detail.lower().strip()
+        if d not in {"brief", "full"}:
+            raise ValueError("detail must be 'brief' or 'full'.")
+        cmd.extend(["--detail", d])
+    if kext and image:
+        raise ValueError("Cannot specify both 'kext' and 'image' at the same time.")
+    if kext:
+        cmd.extend(["--kext", kext])
+    if image:
+        cmd.extend(["--image", image])
+    if no_annotations:
+        cmd.append("--no-annotations")
+    if no_types:
+        cmd.append("--no-types")
+    if no_classes:
+        cmd.append("--no-classes")
+    if no_debug_info:
+        cmd.append("--no-debug-info")
+
+
+def _run_zword_cmd(
+    cmd: list[str],
+    timeout_seconds: int = 180,
+    retry_on_preparing: bool = True,
+    expect_json: bool = True,
+) -> tuple[int, str, str, Optional[dict]]:
+    """
+    Execute a Zword CLI command with optional automatic retry when status is 'preparing'.
+    Returns (returncode, stdout, stderr, parsed_json_or_None).
+    """
+    attempts = 3 if retry_on_preparing else 1
+    cur_cmd = list(cmd)
+    last_rc = 1
+    last_out = ""
+    last_err = ""
+    parsed: Optional[dict] = None
+
+    for attempt in range(attempts):
+        res = subprocess.run(
+            cur_cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+        )
+        last_rc = res.returncode
+        last_out = res.stdout or ""
+        last_err = res.stderr or ""
+        parsed = None
+
+        stripped = last_out.strip()
+        if stripped.startswith("{"):
+            try:
+                obj = json.loads(stripped)
+                if isinstance(obj, dict):
+                    parsed = obj
+            except json.JSONDecodeError:
+                parsed = None
+
+        is_preparing = (
+            (parsed is not None and parsed.get("status") == "preparing")
+            or (not expect_json and last_rc != 0 and "preparing" in last_err.lower())
+        )
+        if not is_preparing or attempt + 1 >= attempts:
+            break
+
+        # Raise --budget-ms on retry so index construction finishes in-place
+        if "--budget-ms" in cur_cmd:
+            idx = cur_cmd.index("--budget-ms")
+            if idx + 1 < len(cur_cmd):
+                try:
+                    cur_budget = int(cur_cmd[idx + 1])
+                    cur_cmd[idx + 1] = str(min(max(cur_budget * 2, 60000), 300000))
+                except ValueError:
+                    pass
+
+    return last_rc, last_out, last_err, parsed
+
+
+def _format_zword_result(
+    rc: int,
+    stdout: str,
+    stderr: str,
+    parsed: Optional[dict],
+    target: Optional[Path],
+    default_filename: str,
+    max_inline_chars: int = 3500,
+    max_inline_lines: int = 65,
+) -> str:
+    """Format Zword CLI stdout/stderr (pretty-printing JSON when valid) and spill if oversized."""
+    if parsed is not None:
+        formatted = json.dumps(parsed, indent=2)
+        return _spill_or_preview_text(
+            formatted,
+            target,
+            default_filename,
+            max_inline_chars=max_inline_chars,
+            max_inline_lines=max_inline_lines,
+        )
+
+    text = stdout.strip()
+    if text:
+        if rc != 0 and stderr.strip():
+            text = f"{text}\n\n[stderr (exit {rc})]:\n{stderr.strip()}"
+        return _spill_or_preview_text(
+            text,
+            target,
+            default_filename,
+            max_inline_chars=max_inline_chars,
+            max_inline_lines=max_inline_lines,
+        )
+    if stderr.strip():
+        return f"zword exited with code {rc}:\n{stderr.strip()}"
+    return f"zword exited with code {rc} and produced no output."
+
+
+@mcp.tool()
+def zword_inspect(
+    binary_path_or_id: str,
+    pe_detail: bool = False,
+    i64_section: Optional[str] = None,
+    offset: int = 0,
+    limit: int = 100,
+    timeout_seconds: int = 60,
+) -> str:
+    """
+    Fast inspection of an executable, archive, container, firmware image, or 64-bit IDA database (`.i64`)
+    using Zword without extracting members.
+    Supports ELF, PE/PE32+ (`pe_detail=True` for TLS/load-config/debug/rich header), Mach-O thin/universal/fileset,
+    Apple IPSW/IMG4/IM4P/dyld shared cache/UDIF/APFS/HFS+, .NET CIL, Android APK/DEX, Java/JAR, WASM,
+    Intel HEX/S-record/UF2, console formats (PS1-PS5, Vita, Wii U RPX/RPL, Xbox XBE, GBA), 16-bit NE/DOS,
+    and read-only IDA `.i64` inspection (`i64_section="functions"|"names"|"types"|"ranges"|"records"|"flags"`).
+    """
+    zword_bin = _require_tool("zword")
+    cli_target, target, store_dir = _resolve_zword_target(binary_path_or_id)
+    stem = target.stem if target else cli_target[:12]
+
+    is_i64 = bool(i64_section) or (target is not None and target.suffix.lower() == ".i64")
+    if is_i64:
+        section = (i64_section or "functions").lower().strip()
+        valid_sections = {"ranges", "flags", "records", "functions", "names", "types"}
+        if section not in valid_sections:
+            raise ValueError(f"i64_section must be one of {sorted(valid_sections)}.")
+        cmd = [
+            zword_bin, "i64-inspect",
+            "--section", section,
+            "--offset", str(max(0, offset)),
+            "--limit", str(max(1, min(limit, 256))),
+        ]
+        if target is None:
+            cmd.extend(["--store", str(store_dir)])
+        cmd.extend(["--", cli_target])
+        rc, out, err, parsed = _run_zword_cmd(cmd, timeout_seconds=timeout_seconds, retry_on_preparing=False)
+        return _format_zword_result(rc, out, err, parsed, target, f"{stem}_zword_i64_{section}.json")
+
+    if target is None:
+        raise ValueError(
+            "zword inspect requires a file path (not a binary_id). Pass the file path, "
+            "or pass i64_section for a stored .i64 binary_id."
+        )
+
+    cmd = [
+        zword_bin, "inspect",
+        "--offset", str(max(0, offset)),
+        "--limit", str(max(1, min(limit, 500))),
+    ]
+    if pe_detail:
+        cmd.append("--pe-detail")
+    cmd.extend(["--", str(target)])
+    rc, out, err, parsed = _run_zword_cmd(cmd, timeout_seconds=timeout_seconds, retry_on_preparing=False)
+    return _format_zword_result(rc, out, err, parsed, target, f"{stem}_zword_inspect.json")
+
+
+@mcp.tool()
+def zword_find_functions(
+    binary_path_or_id: str,
+    query: str = "",
+    address: Optional[str] = None,
+    contains: bool = True,
+    ignore_case: bool = True,
+    named_only: bool = False,
+    from_address: Optional[str] = None,
+    detail: str = "brief",
+    offset: int = 0,
+    limit: int = 64,
+    kext: Optional[str] = None,
+    image: Optional[str] = None,
+    budget_ms: int = 30000,
+    timeout_seconds: int = 120,
+) -> str:
+    """
+    Fast one-call function discovery and lookup with Zword (typically milliseconds to seconds, no sweep required).
+    - Pass `address="0x..."` to find the function containing an address (`function-at`).
+    - Pass `query="name"` to search functions, imports, and named data symbols (`find-function`).
+    - Omit both `query` and `address` to page discovered functions across the binary (`preview-function-inventory`
+      for file paths, or `functions` for swept binary IDs; use `named_only=True` or `from_address="0x..."`).
+    Prefer this over `ghidra_list_functions` for standard PE/ELF/Mach-O/Apple binaries.
+    """
+    zword_bin = _require_tool("zword")
+    cli_target, target, store_dir = _resolve_zword_target(binary_path_or_id)
+    stem = target.stem if target else cli_target[:12]
+
+    if address:
+        cmd = [zword_bin, "function-at"]
+        _append_zword_common_opts(cmd, store_dir, budget_ms=budget_ms, detail=detail, kext=kext, image=image)
+        cmd.extend(["--", cli_target, address.strip()])
+        rc, out, err, parsed = _run_zword_cmd(cmd, timeout_seconds=timeout_seconds)
+        return _format_zword_result(rc, out, err, parsed, target, f"{stem}_zword_func_at.json")
+
+    if query.strip():
+        cmd = [zword_bin, "find-function"]
+        _append_zword_common_opts(cmd, store_dir, budget_ms=budget_ms, detail=detail, kext=kext, image=image)
+        if contains:
+            cmd.append("--contains")
+        if ignore_case:
+            cmd.append("--ignore-case")
+        cmd.extend(["--offset", str(max(0, offset)), "--limit", str(max(1, min(limit, 256)))])
+        cmd.extend(["--", cli_target, query.strip()])
+        rc, out, err, parsed = _run_zword_cmd(cmd, timeout_seconds=timeout_seconds)
+        return _format_zword_result(rc, out, err, parsed, target, f"{stem}_zword_find_func.json")
+
+    # Listing discovered functions without a specific query or address
+    if target is not None and not kext and not image:
+        cmd = [
+            zword_bin, "preview-function-inventory",
+            "--offset", str(max(0, offset)),
+            "--limit", str(max(1, min(limit, 256))),
+            "--store", str(store_dir),
+        ]
+        if from_address:
+            cmd.extend(["--from", from_address.strip()])
+        if named_only:
+            cmd.append("--named-only")
+        cmd.extend(["--", str(target)])
+        rc, out, err, parsed = _run_zword_cmd(cmd, timeout_seconds=timeout_seconds, retry_on_preparing=False)
+        return _format_zword_result(rc, out, err, parsed, target, f"{stem}_zword_functions.json")
+
+    if target is None and not kext and not image:
+        cmd = [
+            zword_bin, "functions",
+            "--offset", str(max(0, offset)),
+            "--limit", str(max(1, min(limit, 256))),
+            "--store", str(store_dir),
+            "--", cli_target,
+        ]
+        rc, out, err, parsed = _run_zword_cmd(cmd, timeout_seconds=timeout_seconds, retry_on_preparing=False)
+        return _format_zword_result(rc, out, err, parsed, target, f"{stem}_zword_functions.json")
+
+    raise ValueError(
+        "When using 'kext' or 'image', provide either 'query' (substring) or 'address' (0x...)."
+    )
+
+
+@mcp.tool()
+def zword_decompile_function(
+    binary_path_or_id: str,
+    function_name_or_addr: str = "",
+    output_mode: str = "text",
+    entry: bool = False,
+    export_name: Optional[str] = None,
+    assume_entry: bool = False,
+    detail: str = "brief",
+    offset: int = 0,
+    max_bytes: int = 262144,
+    no_debug_info: bool = False,
+    no_types: bool = False,
+    no_classes: bool = False,
+    no_annotations: bool = False,
+    kext: Optional[str] = None,
+    image: Optional[str] = None,
+    budget_ms: int = 30000,
+    timeout_seconds: int = 180,
+) -> str:
+    """
+    Fast, AI-native single-function decompilation into typed C pseudocode using Zword (seconds vs Ghidra's
+    JVM startup). Auto-applies embedded DWARF / matching PDB debug info and C++ RTTI vtable slot names,
+    and explicitly flags `complete` vs `partial` and observed vs inferred evidence.
+    Prefer this FIRST over `ghidra_decompile_function` for standard PE/ELF/Mach-O binaries (x86-64, i386,
+    AArch64/arm64e, ARM32/Thumb, RISC-V, PowerPC, MIPS, m68k, 16-bit NE/DOS), Apple kernelcaches/dyld caches,
+    and supported microcontroller/console formats. Fall back to `ghidra_decompile_function` for unsupported
+    ISAs (DSP56300, TriCore, raw PowerPC/MIPS/RISC-V blobs) or when Zword reports `partial`/`unsupported`.
+
+    `output_mode`:
+      - `"text"` (default): clean C pseudocode only (`--text`).
+      - `"evidence"`: JSON with per-line original instruction addresses, bytes, and control sites (`--evidence`).
+      - `"emit_c"`: standalone inferred C file (`--emit-c`, requires full function in one page).
+      - `"json"`: structured JSON reply with status, `binary_id`, pins, types, and inferred markers.
+    """
+    zword_bin = _require_tool("zword")
+    cli_target, target, store_dir = _resolve_zword_target(binary_path_or_id)
+    stem = target.stem if target else cli_target[:12]
+
+    mode = output_mode.lower().strip()
+    if mode not in {"text", "evidence", "emit_c", "json"}:
+        raise ValueError("output_mode must be one of 'text', 'evidence', 'emit_c', or 'json'.")
+
+    if not entry and not export_name and not function_name_or_addr.strip():
+        raise ValueError("Provide function_name_or_addr (name or 0xADDRESS), or set entry=True or export_name='...'.")
+
+    cmd = [zword_bin, "decompile"]
+    _append_zword_common_opts(
+        cmd,
+        store_dir,
+        budget_ms=budget_ms,
+        detail=detail,
+        kext=kext,
+        image=image,
+        no_annotations=no_annotations,
+        no_types=no_types,
+        no_classes=no_classes,
+        no_debug_info=no_debug_info,
+    )
+    if mode == "emit_c":
+        cmd.extend(["--max-bytes", str(max(4096, min(max_bytes, 1048576))), "--emit-c"])
+    else:
+        cmd.extend(["--offset", str(max(0, offset)), "--max-bytes", str(max(1024, min(max_bytes, 1048576)))])
+        if mode == "text":
+            cmd.append("--text")
+        elif mode == "evidence":
+            cmd.append("--evidence")
+
+    if assume_entry:
+        cmd.append("--assume-entry")
+    if entry:
+        cmd.append("--entry")
+    elif export_name:
+        cmd.extend(["--export", export_name.strip()])
+
+    cmd.extend(["--", cli_target])
+    if not entry and not export_name:
+        cmd.append(function_name_or_addr.strip())
+
+    expect_json = mode in {"evidence", "json"}
+    rc, out, err, parsed = _run_zword_cmd(cmd, timeout_seconds=timeout_seconds, expect_json=expect_json)
+
+    tag = re.sub(r"[^a-zA-Z0-9_.-]", "_", (export_name or ("entry" if entry else function_name_or_addr)))[:48]
+    ext = "c" if mode in {"text", "emit_c"} else "json"
+    return _format_zword_result(rc, out, err, parsed, target, f"{stem}_{tag}_zword.{ext}")
+
+
+@mcp.tool()
+def zword_decompile_all(
+    binary_path_or_id: str,
+    output_filename: Optional[str] = None,
+    workers: Optional[int] = None,
+    keep_tsv: bool = False,
+    timeout_seconds: int = 360,
+) -> str:
+    """
+    Decompile ALL discovered native functions in a binary at high speed using Zword's multi-threaded
+    whole-binary sweep (`sweep-export`), writing a single searchable C pseudocode file under
+    `<project>/output/<output_filename>` so you can grep/read it with `search_workspace_files` and
+    `read_workspace_file`.
+    Strongly preferred over `ghidra_decompile_all` for standard PE/ELF/Mach-O binaries (often 10-100x faster
+    and uses tens of MB RAM instead of multi-GB JVM memory). Persists the sweep in `<project>/output/zword_store`.
+    """
+    zword_bin = _require_tool("zword")
+    cli_target, target, store_dir = _resolve_zword_target(binary_path_or_id)
+    stem = target.stem if target else cli_target[:12]
+
+    out_dir = _get_output_dir(target)
+    out_name = _safe_filename(output_filename) if output_filename else f"{stem}_zword_decompiled.c"
+    out_c_path = out_dir / out_name
+    tsv_path = out_dir / f".{stem}_zword_sweep.tmp.tsv" if not keep_tsv else out_dir / f"{Path(out_name).stem}.tsv"
+    if tsv_path.exists():
+        tsv_path.unlink()
+
+    cmd = [
+        zword_bin, "sweep-export",
+        "--store", str(store_dir),
+        "--output", str(tsv_path),
+    ]
+    if workers is not None:
+        cmd.extend(["--workers", str(max(1, min(int(workers), 64)))])
+    cmd.extend(["--", cli_target])
+
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_seconds)
+        summary_raw = (res.stdout or "").strip()
+        summary = None
+        if summary_raw.startswith("{"):
+            try:
+                summary = json.loads(summary_raw)
+            except json.JSONDecodeError:
+                summary = None
+
+        if not tsv_path.exists():
+            return (
+                f"zword sweep-export did not produce output (exit {res.returncode}).\n"
+                f"stdout: {summary_raw[-2000:]}\nstderr: {(res.stderr or '')[-2000:]}"
+            )
+
+        status_counts: Counter = Counter()
+        written_funcs = 0
+        with tsv_path.open("r", encoding="utf-8", errors="replace") as fin, out_c_path.open("w", encoding="utf-8") as fout:
+            fout.write(f"// Zword Whole-Binary Decompilation: {target.name if target else cli_target}\n")
+            if summary:
+                fout.write(
+                    f"// binary_id={summary.get('binary_id', '')}  "
+                    f"sweep_id={summary.get('sweep_id', '')}  "
+                    f"candidates={summary.get('candidate_count', '')}\n"
+                )
+            for line in fin:
+                line = line.rstrip("\r\n")
+                if not line:
+                    continue
+                parts = line.split("\t", 3)
+                if len(parts) < 3:
+                    continue
+                addr_str, fn_status, b64_code = parts[0], parts[1], parts[2]
+                meta_str = parts[3] if len(parts) > 3 else ""
+                status_counts[fn_status] += 1
+                fn_name = ""
+                if meta_str:
+                    try:
+                        meta = json.loads(meta_str)
+                        fn_name = meta.get("name") or meta.get("symbol") or ""
+                    except json.JSONDecodeError:
+                        pass
+                fout.write("\n// =====================================================\n")
+                label = f"{fn_name} @ {addr_str}" if fn_name else addr_str
+                fout.write(f"// Function: {label}  [status: {fn_status}]\n")
+                fout.write("// =====================================================\n")
+                if b64_code:
+                    try:
+                        code = base64.b64decode(b64_code).decode("utf-8", errors="replace")
+                        fout.write(code.rstrip() + "\n")
+                        written_funcs += 1
+                    except Exception:
+                        fout.write("// [Failed to decode base64 pseudocode]\n")
+                else:
+                    fout.write(f"// [No pseudocode emitted; status={fn_status}]\n")
+
+        preview_lines = []
+        with out_c_path.open("r", encoding="utf-8", errors="replace") as fprev:
+            for _ in range(80):
+                ln = fprev.readline()
+                if not ln:
+                    break
+                preview_lines.append(ln.rstrip("\r\n"))
+
+        stats_str = ", ".join(f"{k}={v}" for k, v in sorted(status_counts.items()))
+        timing_str = ""
+        if summary:
+            timing_str = (
+                f" (prepare={summary.get('prepare_ms', '?')}ms, "
+                f"sweep={summary.get('sweep_ms', '?')}ms, "
+                f"export={summary.get('export_ms', '?')}ms)"
+            )
+            bid_line = f"binary_id: {summary.get('binary_id', '')}\nsweep_id: {summary.get('sweep_id', '')}\n"
+        else:
+            bid_line = ""
+
+        tsv_note = f"\nRaw TSV preserved at: {tsv_path}" if keep_tsv else ""
+        return (
+            f"Zword full decompilation written to: {out_c_path} ({out_c_path.stat().st_size} bytes){tsv_note}\n"
+            f"{bid_line}"
+            f"Functions emitted: {written_funcs} ({stats_str}){timing_str}\n"
+            f"Use search_workspace_files or read_workspace_file to inspect it.\n\n"
+            f"Preview (first 80 lines):\n" + "\n".join(preview_lines)
+        )
+    finally:
+        if not keep_tsv and tsv_path.exists():
+            tsv_path.unlink(missing_ok=True)
+
+
+@mcp.tool()
+def zword_xrefs_and_callgraph(
+    binary_path_or_id: str,
+    target_func_or_addr: str,
+    mode: str = "callers",
+    arg_number: int = 1,
+    dataflow_what: str = "arg:1",
+    detail: str = "brief",
+    offset: int = 0,
+    limit: int = 32,
+    kext: Optional[str] = None,
+    image: Optional[str] = None,
+    budget_ms: int = 30000,
+    timeout_seconds: int = 120,
+) -> str:
+    """
+    Fast one-call cross-references, callers, callees, call-site argument recovery, and intra-procedural
+    dataflow queries using Zword (no full sweep required).
+    `mode`:
+      - `"callers"`: functions calling/jumping/branching to `target_func_or_addr` (with `via` kind).
+      - `"callees"`: functions and imports called by `target_func_or_addr`.
+      - `"xrefs"`: all code and data references to `target_func_or_addr` (name or `0xADDR`, including `.bss`).
+      - `"caller_args"`: values each direct caller passes as argument `arg_number` (1-indexed) to `target_func_or_addr`.
+      - `"value_origin"`: backward dataflow inside one function at instruction address `target_func_or_addr` (`0x...`);
+        `dataflow_what` is `arg:N`, `target`, `return`, `store`, `store-address`, or `reg:NAME`.
+      - `"value_uses"`: forward dataflow inside one function at instruction address `target_func_or_addr` (`0x...`);
+        `dataflow_what` is `param:N` or `result`.
+    """
+    zword_bin = _require_tool("zword")
+    cli_target, target, store_dir = _resolve_zword_target(binary_path_or_id)
+    stem = target.stem if target else cli_target[:12]
+
+    m = mode.lower().strip()
+    subcmd_map = {
+        "xrefs": "xrefs",
+        "callers": "callers",
+        "callees": "callees",
+        "caller_args": "caller-args",
+        "value_origin": "value-origin",
+        "value_uses": "value-uses",
+    }
+    if m not in subcmd_map:
+        raise ValueError(f"mode must be one of {sorted(subcmd_map.keys())}.")
+
+    cmd = [zword_bin, subcmd_map[m]]
+    _append_zword_common_opts(cmd, store_dir, budget_ms=budget_ms, detail=detail, kext=kext, image=image)
+
+    if m == "caller_args":
+        cmd.extend([
+            "--arg", str(max(1, min(int(arg_number), 32))),
+            "--offset", str(max(0, offset)),
+            "--limit", str(max(1, min(limit, 32))),
+        ])
+    elif m == "value_origin":
+        cmd.extend(["--what", dataflow_what.strip()])
+    elif m == "value_uses":
+        cmd.extend([
+            "--what", dataflow_what.strip(),
+            "--offset", str(max(0, offset)),
+            "--limit", str(max(1, min(limit, 256))),
+        ])
+    else:
+        cmd.extend(["--offset", str(max(0, offset)), "--limit", str(max(1, min(limit, 256)))])
+
+    cmd.extend(["--", cli_target, target_func_or_addr.strip()])
+    rc, out, err, parsed = _run_zword_cmd(cmd, timeout_seconds=timeout_seconds)
+    return _format_zword_result(rc, out, err, parsed, target, f"{stem}_zword_{m}.json")
+
+
+@mcp.tool()
+def zword_search(
+    binary_path_or_id: str,
+    mode: str = "string",
+    query: str = "",
+    ignore_case: bool = True,
+    exact: bool = False,
+    const_name: Optional[str] = None,
+    list_known_constants: bool = False,
+    where: str = "both",
+    scope: str = "mapped",
+    section: Optional[str] = None,
+    addr_range: Optional[str] = None,
+    build_functions: bool = True,
+    cursor: Optional[str] = None,
+    offset: int = 0,
+    limit: int = 32,
+    kext: Optional[str] = None,
+    image: Optional[str] = None,
+    budget_ms: int = 30000,
+    timeout_seconds: int = 120,
+) -> str:
+    """
+    Fast binary & code search using Zword across strings+xrefs, crypto/magic constants, instruction sequences,
+    wildcard byte patterns, and C++ RTTI/vtable classes.
+    `mode`:
+      - `"string"`: find strings matching `query` AND the functions referencing them (`find-string`).
+      - `"constant"`: find numeric constants (`query="0xedb88320"` or decimal), well-known constants
+        (`const_name="crc32"|"aes_sbox"|"sha256_k"|...`), or set `list_known_constants=True` (`search-const`).
+      - `"instructions"`: search instruction sequences (`query="mov r64, imm; call ->malloc"`, x86-64/i386/AArch64) (`search-insns`).
+      - `"bytes"`: search hex patterns with `??` byte and `?` nibble wildcards (`query="48 8b ?? 05 4?"`) (`search-bytes`).
+      - `"classes"`: list C++ classes from MSVC/Itanium RTTI and constructor-inferred vtables (`classes`, optional `query` filter).
+      - `"class"`: inspect one C++ class's bases, derived classes, vtable slots, constructors, and methods (`class`).
+    """
+    zword_bin = _require_tool("zword")
+    cli_target, target, store_dir = _resolve_zword_target(binary_path_or_id)
+    stem = target.stem if target else cli_target[:12]
+
+    m = mode.lower().strip()
+    if m == "string":
+        if not query:
+            raise ValueError("query is required for mode='string'.")
+        cmd = [zword_bin, "find-string"]
+        _append_zword_common_opts(cmd, store_dir, budget_ms=budget_ms, kext=kext, image=image)
+        if ignore_case:
+            cmd.append("--ignore-case")
+        if exact:
+            cmd.append("--exact")
+        cmd.extend(["--offset", str(max(0, offset)), "--limit", str(max(1, min(limit, 32)))])
+        cmd.extend(["--", cli_target, query])
+
+    elif m == "constant":
+        cmd = [zword_bin, "search-const"]
+        _append_zword_common_opts(cmd, store_dir, budget_ms=budget_ms, kext=kext, image=image)
+        if list_known_constants:
+            cmd.append("--list")
+        elif const_name:
+            cmd.extend(["--name", const_name.strip()])
+        elif not query.strip():
+            raise ValueError("Provide query (e.g. '0xedb88320'), const_name (e.g. 'crc32'), or list_known_constants=True.")
+        if where in {"code", "data", "both"}:
+            cmd.extend(["--where", where])
+        if build_functions:
+            cmd.append("--build-functions")
+        if cursor:
+            cmd.extend(["--cursor", cursor])
+        cmd.extend(["--limit", str(max(1, min(limit, 256)))])
+        cmd.extend(["--", cli_target])
+        if not list_known_constants and not const_name:
+            cmd.append(query.strip())
+
+    elif m == "instructions":
+        if not query.strip():
+            raise ValueError("query (instruction pattern, e.g. 'call ->malloc') is required for mode='instructions'.")
+        cmd = [zword_bin, "search-insns"]
+        _append_zword_common_opts(cmd, store_dir, budget_ms=budget_ms, kext=kext, image=image)
+        if build_functions:
+            cmd.append("--build-functions")
+        if cursor:
+            cmd.extend(["--cursor", cursor])
+        cmd.extend(["--limit", str(max(1, min(limit, 256)))])
+        cmd.extend(["--", cli_target, query.strip()])
+
+    elif m == "bytes":
+        if not query.strip():
+            raise ValueError("query (hex byte pattern, e.g. '48 8b ?? 05') is required for mode='bytes'.")
+        if scope not in {"mapped", "file"}:
+            raise ValueError("scope must be 'mapped' or 'file'.")
+        cmd = [zword_bin, "search-bytes"]
+        _append_zword_common_opts(cmd, store_dir, budget_ms=budget_ms, kext=kext, image=image)
+        cmd.extend(["--scope", scope])
+        if section:
+            cmd.extend(["--section", section])
+        if addr_range:
+            cmd.extend(["--range", addr_range])
+        if build_functions:
+            cmd.append("--build-functions")
+        if cursor:
+            cmd.extend(["--cursor", cursor])
+        cmd.extend(["--limit", str(max(1, min(limit, 256)))])
+        cmd.extend(["--", cli_target, query.strip()])
+
+    elif m == "classes":
+        cmd = [zword_bin, "classes"]
+        _append_zword_common_opts(cmd, store_dir, budget_ms=budget_ms, kext=kext, image=image)
+        if query.strip():
+            cmd.extend(["--query", query.strip()])
+        cmd.extend(["--offset", str(max(0, offset)), "--limit", str(max(1, min(limit, 256)))])
+        cmd.extend(["--", cli_target])
+
+    elif m == "class":
+        if not query.strip():
+            raise ValueError("query (class name, mangled name, or 0xADDRESS of typeinfo/vtable) is required for mode='class'.")
+        cmd = [zword_bin, "class"]
+        _append_zword_common_opts(cmd, store_dir, budget_ms=budget_ms, kext=kext, image=image)
+        cmd.extend(["--", cli_target, query.strip()])
+
+    else:
+        raise ValueError("mode must be one of 'string', 'constant', 'instructions', 'bytes', 'classes', or 'class'.")
+
+    rc, out, err, parsed = _run_zword_cmd(cmd, timeout_seconds=timeout_seconds)
+    return _format_zword_result(rc, out, err, parsed, target, f"{stem}_zword_search_{m}.json")
+
+
+@mcp.tool()
+def zword_diff_binaries(
+    old_binary_path_or_id: str,
+    new_binary_path_or_id: str,
+    view: str = "summary",
+    function_name_or_addr: Optional[str] = None,
+    side: Optional[str] = None,
+    name_contains: Optional[str] = None,
+    no_names: bool = False,
+    offset: int = 0,
+    limit: int = 32,
+    budget_ms: int = 60000,
+    timeout_seconds: int = 180,
+) -> str:
+    """
+    Compare two builds of a native binary (x86-64, i386, or AArch64 of matching format) using `zword diff`
+    to identify matched, changed, added, and removed functions, or inspect pseudocode diffs for one pair.
+    `view`: `"summary"`, `"changed"`, `"identical"`, `"added"`, `"removed"`, `"unmatched"`, or `"pair"` (with `function_name_or_addr`).
+    Use `no_names=True` to match stripped binaries structurally without symbol/export names.
+    """
+    zword_bin = _require_tool("zword")
+    old_cli, old_target, store_dir = _resolve_zword_target(old_binary_path_or_id)
+    new_cli, new_target, _ = _resolve_zword_target(new_binary_path_or_id)
+
+    v = view.lower().strip()
+    valid_views = {"summary", "changed", "identical", "added", "removed", "unmatched", "pair"}
+    if v not in valid_views:
+        raise ValueError(f"view must be one of {sorted(valid_views)}.")
+    if v == "pair" and not function_name_or_addr:
+        raise ValueError("function_name_or_addr is required when view='pair'.")
+
+    cmd = [
+        zword_bin, "diff",
+        "--store", str(store_dir),
+        "--budget-ms", str(max(1000, min(int(budget_ms), 600000))),
+        "--view", v,
+        "--offset", str(max(0, offset)),
+        "--limit", str(max(1, min(limit, 256))),
+    ]
+    if function_name_or_addr:
+        cmd.extend(["--function", function_name_or_addr.strip()])
+    if side:
+        s = side.lower().strip()
+        if s not in {"old", "new"}:
+            raise ValueError("side must be 'old' or 'new'.")
+        cmd.extend(["--side", s])
+    if name_contains:
+        cmd.extend(["--name-contains", name_contains])
+    if no_names:
+        cmd.append("--no-names")
+    cmd.extend(["--", old_cli, new_cli])
+
+    rc, out, err, parsed = _run_zword_cmd(cmd, timeout_seconds=timeout_seconds)
+    out_target = new_target or old_target
+    stem = f"{(old_target.stem if old_target else old_cli[:8])}_vs_{(new_target.stem if new_target else new_cli[:8])}"
+    return _format_zword_result(rc, out, err, parsed, out_target, f"{stem}_zword_diff_{v}.json")
+
+
+@mcp.tool()
+def zword_emulate_function(
+    binary_path_or_id: str,
+    function_name_or_addr: str,
+    args: Optional[list[str]] = None,
+    registers: Optional[list[str]] = None,
+    patches: Optional[list[str]] = None,
+    stubs: Optional[list[str]] = None,
+    unknown_calls: str = "stop",
+    no_builtin_stubs: bool = False,
+    until_address: Optional[str] = None,
+    hit: int = 1,
+    show_memory: Optional[list[str]] = None,
+    max_instructions: int = 1000000,
+    max_depth: int = 16,
+    trace: int = 0,
+    include_stack: bool = False,
+    kext: Optional[str] = None,
+    image: Optional[str] = None,
+    budget_ms: int = 30000,
+    timeout_seconds: int = 120,
+) -> str:
+    """
+    Safely emulate a native function (x86-64 SysV/Win64 or AArch64) by interpreting Zword's lifted IR
+    in isolated emulator memory—NEVER executes host machine code. Ideal for evaluating checksums,
+    string decoders, hash routines, or crypto transforms directly from the binary.
+    - `args`: list of arguments in calling-convention order (e.g. `["42", "str:hello", "hex:1f2e3d", "buf:64"]`).
+    - `registers`: initial register overrides (e.g. `["rbx=0x10"]`).
+    - `patches`: initial memory writes (e.g. `["0x140020000=deadbeef", "0x200000=str:key"]`).
+    - `stubs`: custom callee stubs (e.g. `["GetTickCount=0x1000"]`); built-in libc stubs cover memcpy/memset/strlen/malloc/etc.
+    - `unknown_calls`: `"stop"` (default) or `"return:0"` to continue past unstubbed calls.
+    - `until_address`: optional `0xADDR` to run `emulate-until` and inspect registers/`show_memory` (`["arg:1:64", "reg:rax:32"]`) at that point.
+    """
+    zword_bin = _require_tool("zword")
+    cli_target, target, store_dir = _resolve_zword_target(binary_path_or_id)
+    stem = target.stem if target else cli_target[:12]
+
+    subcmd = "emulate-until" if until_address else "emulate"
+    cmd = [zword_bin, subcmd]
+    _append_zword_common_opts(cmd, store_dir, budget_ms=budget_ms, kext=kext, image=image)
+
+    for a in (args or []):
+        cmd.extend(["--arg", str(a)])
+    for r in (registers or []):
+        cmd.extend(["--reg", str(r)])
+    for p in (patches or []):
+        cmd.extend(["--patch", str(p)])
+    for s in (stubs or []):
+        cmd.extend(["--stub", str(s)])
+    if no_builtin_stubs:
+        cmd.append("--no-builtin-stubs")
+    cmd.extend([
+        "--unknown-calls", unknown_calls.strip(),
+        "--max-instructions", str(max(1, min(int(max_instructions), 50000000))),
+        "--max-depth", str(max(0, min(int(max_depth), 64))),
+        "--trace", str(max(0, min(int(trace), 256))),
+    ])
+    if include_stack:
+        cmd.append("--include-stack")
+    if until_address:
+        cmd.extend(["--until", until_address.strip(), "--hit", str(max(1, int(hit)))])
+        for sm in (show_memory or []):
+            cmd.extend(["--show", str(sm)])
+
+    cmd.extend(["--", cli_target, function_name_or_addr.strip()])
+    rc, out, err, parsed = _run_zword_cmd(cmd, timeout_seconds=timeout_seconds)
+    return _format_zword_result(rc, out, err, parsed, target, f"{stem}_zword_{subcmd}.json")
+
+
+@mcp.tool()
+def zword_firmware_and_apple(
+    binary_path_or_id: str,
+    mode: str = "firmware",
+    operation: str = "inspect",
+    arch: Optional[str] = None,
+    base_address: Optional[str] = None,
+    code_ranges: Optional[list[str]] = None,
+    entries: Optional[list[str]] = None,
+    vectors: bool = False,
+    abi: Optional[str] = None,
+    child: Optional[int] = None,
+    iv_key: Optional[str] = None,
+    symbol_kind: Optional[str] = None,
+    node_path: Optional[str] = None,
+    kext: Optional[str] = None,
+    image: Optional[str] = None,
+    query: Optional[str] = None,
+    address: Optional[str] = None,
+    metadata_kind: str = "summary",
+    interop_file_path: Optional[str] = None,
+    interop_format: Optional[str] = None,
+    dry_run: bool = False,
+    output_filename: Optional[str] = None,
+    offset: int = 0,
+    limit: int = 50,
+    budget_ms: int = 30000,
+    timeout_seconds: int = 180,
+) -> str:
+    """
+    Zword specialized workflows for raw/microcontroller firmware, Apple platform artifacts, Objective-C/Swift
+    metadata, and Ghidra/IDA annotation interchange:
+    - `mode="firmware"`: `zword firmware <operation>` (`inspect`, `select`, `components`, `sep-apps`,
+      `iboot-symbols`, `devicetree`, `trustcache`, `im4m`, `decrypt`). Supports raw Cortex-M/ARM/AArch64/m68k/m68020/GBA/DOS-COM,
+      Intel HEX/S-record/UF2, and Apple iBoot/SEP/IM4P. `operation="select"` returns a view `binary_id` that can be
+      passed directly to `zword_decompile_function`, `zword_find_functions`, or `zword_decompile_all`.
+      (Note: for raw headerless PowerPC/MIPS/RISC-V/DSP56300 blobs, use Ghidra/Radare2/dsp56300 instead.)
+    - `mode="kernel"`: Apple kernelcache queries (`operation` = `summary|kexts|syscalls|mach-traps|mig|classes|names|find|pointer|callers`).
+    - `mode="dyld_cache"`: Apple dyld shared cache queries (`operation` = `info|images|image|symbols|exports|resolve|pointers|callers|callees|strings|stubs|objc|select`).
+    - `mode="metadata"`: Mach-O Objective-C & Swift metadata (`metadata_kind` = `summary|classes|class|categories|protocols|selectors|imp|senders|swift_types|swift_type|demangle`).
+    - `mode="interop_import"`: import names/comments/prototypes from a Ghidra XML export, IDA `.idc`/`.map`, `nm`, or CSV (`interop_file_path`).
+    - `mode="interop_export"`: export Zword annotations to a Ghidra Java script (`interop_format="ghidra_script"`), `idapython`, `map`, `symbols`, or `csv` in `<project>/output/`.
+    """
+    zword_bin = _require_tool("zword")
+    cli_target, target, store_dir = _resolve_zword_target(binary_path_or_id)
+    stem = target.stem if target else cli_target[:12]
+    m = mode.lower().strip()
+
+    if m == "firmware":
+        valid_ops = {"inspect", "components", "sep-apps", "iboot-symbols", "devicetree", "trustcache", "im4m", "decrypt", "select"}
+        op = operation.lower().strip()
+        if op not in valid_ops:
+            raise ValueError(f"firmware operation must be one of {sorted(valid_ops)}.")
+        cmd = [
+            zword_bin, "firmware",
+            "--store", str(store_dir),
+            "--offset", str(max(0, offset)),
+            "--limit", str(max(1, min(limit, 256))),
+        ]
+        if arch:
+            cmd.extend(["--arch", arch.strip()])
+        if base_address:
+            cmd.extend(["--base", base_address.strip()])
+        for cr in (code_ranges or []):
+            cmd.extend(["--code", cr.strip()])
+        for en in (entries or []):
+            cmd.extend(["--entry", en.strip()])
+        if vectors:
+            cmd.append("--vectors")
+        if abi:
+            cmd.extend(["--abi", abi.strip()])
+        if child is not None:
+            cmd.extend(["--child", str(int(child))])
+        if iv_key:
+            cmd.extend(["--iv-key", iv_key.strip()])
+        if symbol_kind:
+            cmd.extend(["--symbol-kind", symbol_kind.strip()])
+        if node_path:
+            cmd.extend(["--node-path", node_path.strip()])
+        cmd.extend(["--", op, cli_target])
+        rc, out, err, parsed = _run_zword_cmd(cmd, timeout_seconds=timeout_seconds, retry_on_preparing=False)
+        return _format_zword_result(rc, out, err, parsed, target, f"{stem}_zword_fw_{op}.json")
+
+    if m == "kernel":
+        valid_views = {"summary", "kexts", "syscalls", "mach-traps", "mig", "classes", "names", "find", "pointer", "callers"}
+        view = operation.lower().strip()
+        if view not in valid_views:
+            raise ValueError(f"kernel view (operation) must be one of {sorted(valid_views)}.")
+        if target is None:
+            raise ValueError("kernel mode requires a kernelcache file path.")
+        cmd = [
+            zword_bin, "kernel",
+            "--view", view,
+            "--offset", str(max(0, offset)),
+            "--limit", str(max(1, min(limit, 256))),
+            "--store", str(store_dir),
+        ]
+        if kext:
+            cmd.extend(["--kext", kext])
+        if query:
+            cmd.extend(["--query", query])
+        if address:
+            cmd.extend(["--address", address.strip()])
+        cmd.extend(["--", str(target)])
+        rc, out, err, parsed = _run_zword_cmd(cmd, timeout_seconds=timeout_seconds, retry_on_preparing=False)
+        return _format_zword_result(rc, out, err, parsed, target, f"{stem}_zword_kernel_{view}.json")
+
+    if m == "dyld_cache":
+        valid_actions = {"info", "images", "image", "symbols", "exports", "resolve", "pointers", "callers", "callees", "strings", "stubs", "objc", "select"}
+        act = operation.lower().strip()
+        if act not in valid_actions:
+            raise ValueError(f"dyld_cache action (operation) must be one of {sorted(valid_actions)}.")
+        if target is None:
+            raise ValueError("dyld_cache mode requires a dyld shared cache file path.")
+        cmd = [
+            zword_bin, "dyld-cache",
+            "--store", str(store_dir),
+            "--offset", str(max(0, offset)),
+            "--limit", str(max(1, min(limit, 512))),
+        ]
+        if image:
+            cmd.extend(["--image", image])
+        if query:
+            cmd.extend(["--query", query])
+        if address:
+            cmd.extend(["--address", address.strip()])
+        cmd.extend(["--", str(target), act])
+        rc, out, err, parsed = _run_zword_cmd(cmd, timeout_seconds=timeout_seconds, retry_on_preparing=False)
+        return _format_zword_result(rc, out, err, parsed, target, f"{stem}_zword_dyld_{act}.json")
+
+    if m == "metadata":
+        cmd = [zword_bin, "metadata"]
+        _append_zword_common_opts(cmd, store_dir, budget_ms=budget_ms, kext=kext, image=image)
+        cmd.extend([
+            "--kind", metadata_kind.strip(),
+            "--offset", str(max(0, offset)),
+            "--limit", str(max(1, min(limit, 256))),
+        ])
+        if query:
+            if metadata_kind.strip() in {"class", "protocol", "imp", "senders", "swift_type", "demangle"}:
+                cmd.extend(["--name", query])
+            else:
+                cmd.extend(["--filter", query])
+        cmd.extend(["--", cli_target])
+        rc, out, err, parsed = _run_zword_cmd(cmd, timeout_seconds=timeout_seconds)
+        return _format_zword_result(rc, out, err, parsed, target, f"{stem}_zword_meta_{metadata_kind}.json")
+
+    if m == "interop_import":
+        if not interop_file_path:
+            raise ValueError("interop_file_path is required for mode='interop_import'.")
+        exchange_file = _validate_path(interop_file_path)
+        cmd = [zword_bin, "interop-import"]
+        _append_zword_common_opts(cmd, store_dir, budget_ms=budget_ms, kext=kext, image=image)
+        if interop_format:
+            cmd.extend(["--format", interop_format.strip()])
+        if dry_run:
+            cmd.append("--dry-run")
+        cmd.extend(["--", cli_target, str(exchange_file)])
+        rc, out, err, parsed = _run_zword_cmd(cmd, timeout_seconds=timeout_seconds)
+        return _format_zword_result(rc, out, err, parsed, target, f"{stem}_zword_interop_import.json")
+
+    if m == "interop_export":
+        fmt = (interop_format or "ghidra_script").lower().strip()
+        valid_fmts = {"idapython", "ghidra_script", "map", "symbols", "csv"}
+        if fmt not in valid_fmts:
+            raise ValueError(f"interop_format must be one of {sorted(valid_fmts)}.")
+        ext_map = {"ghidra_script": "java", "idapython": "py", "map": "map", "symbols": "sym", "csv": "csv"}
+        default_name = f"Zword{re.sub(r'[^a-zA-Z0-9]', '', stem.title()) or 'Export'}Annotations.{ext_map[fmt]}" if fmt == "ghidra_script" else f"{stem}_zword_annotations.{ext_map[fmt]}"
+        out_path = _get_output_dir(target) / _safe_filename(output_filename or default_name)
+        cmd = [zword_bin, "interop-export"]
+        _append_zword_common_opts(cmd, store_dir, budget_ms=budget_ms, kext=kext, image=image)
+        cmd.extend(["--format", fmt, "--out", str(out_path), "--", cli_target])
+        rc, out, err, parsed = _run_zword_cmd(cmd, timeout_seconds=timeout_seconds)
+        return _format_zword_result(rc, out, err, parsed, target, f"{stem}_zword_interop_export.json")
+
+    raise ValueError("mode must be one of 'firmware', 'kernel', 'dyld_cache', 'metadata', 'interop_import', or 'interop_export'.")
+
+
+# =====================================================================
 # Ghidra Headless Tools (Persistent Project Cache & C Decompilation)
 # =====================================================================
 
@@ -2178,8 +3193,13 @@ def ghidra_decompile_function(
     Decompile a single native function (by export/symbol name like 'main'/'DllMain' or
     hex virtual address like '0x18013f460' or '0x0') into clean C pseudocode using Ghidra's
     DecompInterface. Automatically caches the Ghidra project in <project>/output/ghidra_cache.
-    For raw firmware binaries (e.g. 32-bit Big-Endian PowerPC `.bin`), pass
-    `processor="PowerPC:BE:32:default"` (also auto-inferred if filename contains `ppc_be`).
+    For standard PE/ELF/Mach-O binaries, try `zword_decompile_function` first (much faster).
+    Use Ghidra instead of Zword for:
+      - Unsupported / exotic ISAs (Motorola DSP56300, TriCore, SuperH, PIC, 8051, eBPF, etc.)
+      - Headerless raw firmware blobs outside Zword's loader (e.g. raw 32-bit Big-Endian PowerPC
+        `.bin` with `processor="PowerPC:BE:32:default"`, auto-inferred if filename contains `ppc_be`,
+        or raw MIPS/RISC-V/SPARC blobs)
+      - Cross-checking or recovering complex jump tables/exception handlers/types when Zword reports `partial`.
     """
     target = _validate_path(binary_path)
     if not _SAFE_R2_TARGET_RE.match(function_name_or_addr):
@@ -2288,7 +3308,9 @@ def ghidra_decompile_all(
     Decompile ALL non-thunk functions in a binary into a single C source file under
     the project's output/<output_filename> using Ghidra Headless (reusing the cached project if available),
     so you can search/read it with `search_workspace_files` and `read_workspace_file`.
-    Pass `processor="PowerPC:BE:32:default"` for raw 32-bit Big-Endian PowerPC firmware binaries.
+    Prefer `zword_decompile_all` for standard PE/ELF/Mach-O binaries (orders of magnitude faster);
+    use `ghidra_decompile_all` for raw PowerPC/MIPS/RISC-V/DSP firmware (`processor="PowerPC:BE:32:default"`)
+    or architectures unsupported by Zword.
     """
     target = _validate_path(binary_path)
     out_name = _safe_filename(output_filename) if output_filename else f"{target.stem}_ghidra_decompiled.c"
